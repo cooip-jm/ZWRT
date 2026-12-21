@@ -1,0 +1,386 @@
+name: Build ZWRT Firmware
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "源码分支 (推荐 next)"
+        required: true
+        default: "next"
+        type: string
+
+      device_profile:
+        description: "选择设备机型 (如列表中没有新机型，请在下方填自定义 Profile)"
+        required: true
+        default: "zte_f7005mv3 - 中兴 ZXHN F7005MV3 (移动版 2.5G光猫)"
+        type: choice
+        options:
+          # === 1. 无线/有线路由器 (无光口) ===
+          - "zte_zxslc-sr1010 - 中兴 ZXSLC SR1010 (5x2.5G/保留原厂双槽)"
+          - "zte_zxslc-sr1010-max - 中兴 ZXSLC SR1010 Max (5x2.5G/单槽大分区)"
+          - "zte_zxslc-sr7420 - 中兴 BE7200 MAX / SR7420 (Wi-Fi 7/需外部引导)"
+          # === 2. 纯有线 10G 光猫 (无Wi-Fi) ===
+          - "star_sg350h - 星网锐捷 STAR SG350H / SG351 / SG350 v1.1"
+          - "cmdc_hx5-9salite - 中移铁通 CMDC HX5-9saLite"
+          - "zte_f7005mv3 - 中兴 ZXHN F7005MV3 (移动版 2.5G光猫)"
+          - "zte_f7005tv3 - 中兴 ZXHN F7005TV3 (电信版 2.5G光猫)"
+          - "zte_f7015mv3 - 中兴 ZXHN F7015MV3 (移动版)"
+          - "zte_f7015uv3b - 中兴 ZXHN F7015UV3b (联通版)"
+          - "skyworth_sk-d840n - 创维 Skyworth SK-D840N (移动版)"
+          - "skyworth_sk-d847n - 创维 Skyworth SK-D847N (移动版)"
+          - "skyworth_sk-d849n-cu - 创维 Skyworth SK-D849N CU (联通版)"
+          # === 3. Wi-Fi 6 / Wi-Fi 7 光猫与 FTTR 主网关 ===
+          - "zte_g7615 - 中兴 ZXHN G7615 (ZX279132四核/Wi-Fi 6)"
+          - "zte_g7615v2 - 中兴 ZXHN G7615V2 (Wi-Fi 6)"
+          - "zte_g7615av5 - 中兴 ZXHN G7615AV5 (FTTR主网关/Wi-Fi 6)"
+          - "zte_g7715v5 - 中兴 ZXHN G7715V5 (Wi-Fi 7)"
+          - "zte_f7615uv3b - 中兴 ZXHN F7615UV3b (联通FTTR)"
+          - "zte_f7615mv3 - 中兴 ZXHN F7615MV3 (移动Wi-Fi 6)"
+          - "zte_f7615mv30 - 中兴 ZXHN F7615MV30"
+          - "zte_g7611v2 - 中兴 ZXHN G7611V2 (仅initramfs内存版)"
+          - "star_sg659hz - 星网锐捷 STAR SG659HZ (仅initramfs内存版)"
+          - "zte_g100s-17n3 - 中兴 ZXEN G100S/P-17N3 512M (仅initramfs内存版)"
+          - "cmdc_dcmg150 - 中移铁通 CMDC DCMG150 (仅initramfs内存版)"
+          - "cmcc_fxm6000 - 中国移动 FXM6000 (仅initramfs内存版)"
+          # === 4. ZX279131 平台 ===
+          - "ruijie_t60g - 锐捷 Ruijie T60G (ZX279131/仅initramfs内存版)"
+
+      custom_device:
+        description: "自定义机型 Profile 代号 (留空则使用上方下拉选择；如 zte_f7005mv3)"
+        required: false
+        default: ""
+        type: string
+
+      build_initramfs:
+        description: "同时生成 initramfs.itb 内存引导包 (首次刷机/TFTP测试建议开启)"
+        required: false
+        default: true
+        type: boolean
+
+      pkg_iptv:
+        description: "插件: IPTV 管理 (luci-app-zte-iptv 含组播代理/转单播)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_prism:
+        description: "插件: Prism 透明代理路由与 NPU TUN 控制器 (luci-app-prism)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_flowproxy:
+        description: "插件: FlowProxy 流量分流界面 (luci-app-flowproxy)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_sqm:
+        description: "插件: NPU Smart SQM 流控 (luci-app-zte-sqm)"
+        required: false
+        default: true
+        type: boolean
+
+      pkg_zmesh:
+        description: "插件: ZMesh / EasyMesh 组网管理 (luci-app-zmesh / luci-app-zte-mesh)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_fttr:
+        description: "插件: FTTR 下行从光猫管理 (luci-app-zte-fttr)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_audit:
+        description: "插件: 流量与安全审计 (luci-app-zte-audit)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_dae:
+        description: "插件: dae eBPF 高性能透明代理 (自动开启内核 BTF)"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_mcfast:
+        description: "插件: mcfast eBPF 组播入口快转"
+        required: false
+        default: false
+        type: boolean
+
+      pkg_fwupdate:
+        description: "插件: GitHub Releases 在线升级 (luci-app-fwupdate)"
+        required: false
+        default: true
+        type: boolean
+
+      pkg_lxc:
+        description: "插件: LXC 容器 Web 管理 (luci-app-lxc)"
+        required: false
+        default: false
+        type: boolean
+
+      extra_packages:
+        description: "额外插件/软件包 (空格分隔，如 luci-app-ttyd luci-app-upnp luci-app-adguardhome tailscale)"
+        required: false
+        default: "luci-app-ttyd luci-app-upnp"
+        type: string
+
+      custom_feeds:
+        description: "自定义 feeds (可选，多条用英文分号 ; 分隔，如 src-git small https://github.com/kenzok8/small)"
+        required: false
+        default: ""
+        type: string
+
+      lan_ip:
+        description: "固件默认后台 LAN IP"
+        required: false
+        default: "192.168.1.1"
+        type: string
+
+      enable_ccache:
+        description: "启用 ccache 与 dl 源码缓存加速编译"
+        required: false
+        default: true
+        type: boolean
+
+      publish_release:
+        description: "编译完成后自动发布到 GitHub Release"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+
+      - name: Prepare ZWRT source directory
+        run: |
+          if [ -d "$GITHUB_WORKSPACE/target/linux/zte" ]; then
+            echo "BUILD_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          else
+            echo "未检测到本地 ZWRT 源码，自动克隆 cooip-jm/ZWRT (${{ inputs.branch }})..."
+            git clone --depth=1 -b "${{ inputs.branch }}" https://github.com/cooip-jm/ZWRT.git "$GITHUB_WORKSPACE/zwrt"
+            echo "BUILD_DIR=$GITHUB_WORKSPACE/zwrt" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler dwarves ecj fastjar flex \
+            gawk gettext gcc-multilib g++-multilib genisoimage git gnutls-dev gperf haveged \
+            help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev \
+            libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev lld llvm lrzsz msmtp nano \
+            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
+            python3-docutils python3-pyelftools python3-setuptools qemu-utils re2c rsync \
+            scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim \
+            wget xmlto xxd zlib1g-dev zstd
+
+      - name: Resolve device profile & target
+        id: device
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          RAW_CUSTOM=$(echo "${{ inputs.custom_device }}" | xargs)
+          if [ -n "$RAW_CUSTOM" ]; then
+            DEVICE_ID="$RAW_CUSTOM"
+          else
+            RAW_CHOICE="${{ inputs.device_profile }}"
+            DEVICE_ID="${RAW_CHOICE%% *}"
+          fi
+
+          echo "Selected DEVICE_ID: $DEVICE_ID"
+
+          if [ -d "target/linux/zx279131" ] && grep -rq "define Device/${DEVICE_ID}$" target/linux/zx279131/; then
+            TARGET="zx279131"
+            SUBTARGET="generic"
+          elif grep -rq "define Device/${DEVICE_ID}$" target/linux/zte/; then
+            TARGET="zte"
+            SUBTARGET="zx279133"
+            for st_dir in target/linux/zte/*/; do
+              st=$(basename "$st_dir")
+              if [ -f "target/linux/zte/image/${st}.mk" ] && grep -q "define Device/${DEVICE_ID}$" "target/linux/zte/image/${st}.mk"; then
+                SUBTARGET="$st"
+                break
+              fi
+            done
+          else
+            echo "::error::未在 target/linux/ 中找到机型 '${DEVICE_ID}'，请检查 Profile 名称或分支是否正确！"
+            exit 1
+          fi
+
+          echo "device_id=${DEVICE_ID}" >> "$GITHUB_OUTPUT"
+          echo "target=${TARGET}" >> "$GITHUB_OUTPUT"
+          echo "subtarget=${SUBTARGET}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Resolved: ${TARGET}/${SUBTARGET} -> ${DEVICE_ID}"
+
+      - name: Restore dl and ccache
+        if: ${{ inputs.enable_ccache }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.BUILD_DIR }}/dl
+            ${{ env.BUILD_DIR }}/.ccache
+          key: zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-
+            zwrt-${{ inputs.branch }}-
+
+      - name: Update & install feeds
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          if [ -n "${{ inputs.custom_feeds }}" ]; then
+            IFS=';' read -ra FEEDS <<< "${{ inputs.custom_feeds }}"
+            for feed in "${FEEDS[@]}"; do
+              feed_trimmed=$(echo "$feed" | xargs)
+              [ -n "$feed_trimmed" ] && echo "$feed_trimmed" >> feeds.conf.default
+            done
+          fi
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Customize LAN IP
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          LAN_IP=$(echo "${{ inputs.lan_ip }}" | xargs)
+          if [ -n "$LAN_IP" ] && [ "$LAN_IP" != "192.168.1.1" ]; then
+            sed -i "s/192.168.1.1/${LAN_IP}/g" package/base-files/files/bin/config_generate
+            echo "Default LAN IP updated to: $LAN_IP"
+          fi
+
+      - name: Generate .config
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          TARGET="${{ steps.device.outputs.target }}"
+          SUBTARGET="${{ steps.device.outputs.subtarget }}"
+          DEVICE_ID="${{ steps.device.outputs.device_id }}"
+
+          cat > .config <<EOF
+          CONFIG_TARGET_${TARGET}=y
+          CONFIG_TARGET_${TARGET}_${SUBTARGET}=y
+          CONFIG_TARGET_${TARGET}_${SUBTARGET}_DEVICE_${DEVICE_ID}=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_LUCI_LANG_zh_Hans=y
+          EOF
+
+          if [ "${{ inputs.enable_ccache }}" = "true" ]; then
+            echo "CONFIG_CCACHE=y" >> .config
+          fi
+
+          if [ "${{ inputs.build_initramfs }}" = "true" ]; then
+            echo "CONFIG_TARGET_ROOTFS_INITRAMFS=y" >> .config
+          fi
+
+          add_pkg() {
+            echo "CONFIG_PACKAGE_$1=y" >> .config
+          }
+
+          [ "${{ inputs.pkg_iptv }}" = "true" ]      && add_pkg "luci-app-zte-iptv"
+          [ "${{ inputs.pkg_prism }}" = "true" ]     && add_pkg "luci-app-prism"
+          [ "${{ inputs.pkg_flowproxy }}" = "true" ] && add_pkg "luci-app-flowproxy"
+          [ "${{ inputs.pkg_sqm }}" = "true" ]       && add_pkg "luci-app-zte-sqm"
+          [ "${{ inputs.pkg_fttr }}" = "true" ]      && add_pkg "luci-app-zte-fttr"
+          [ "${{ inputs.pkg_audit }}" = "true" ]     && add_pkg "luci-app-zte-audit"
+          [ "${{ inputs.pkg_fwupdate }}" = "true" ]  && add_pkg "luci-app-fwupdate"
+          [ "${{ inputs.pkg_lxc }}" = "true" ]       && add_pkg "luci-app-lxc"
+          [ "${{ inputs.pkg_mcfast }}" = "true" ]    && add_pkg "mcfast"
+
+          if [ "${{ inputs.pkg_zmesh }}" = "true" ]; then
+            add_pkg "luci-app-zmesh"
+            add_pkg "luci-app-zte-mesh"
+          fi
+
+          if [ "${{ inputs.pkg_dae }}" = "true" ]; then
+            add_pkg "dae"
+            echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y" >> .config
+          fi
+
+          if [ -n "${{ inputs.extra_packages }}" ]; then
+            for pkg in ${{ inputs.extra_packages }}; do
+              add_pkg "$pkg"
+            done
+          fi
+
+          make defconfig
+
+          echo "=== 已选中的 LuCI / 核心插件清单 ==="
+          grep -E "^CONFIG_TARGET_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|prplmesh)" .config || true
+
+      - name: Download sources
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Compile firmware
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          echo "开始编译 ($(nproc) 线程)..."
+          make -j$(nproc) || make -j1 V=s
+
+      - name: Collect build outputs
+        id: output
+        working-directory: ${{ env.BUILD_DIR }}
+        run: |
+          TARGET="${{ steps.device.outputs.target }}"
+          SUBTARGET="${{ steps.device.outputs.subtarget }}"
+          OUT_DIR="bin/targets/${TARGET}/${SUBTARGET}"
+          STAGE_DIR="$GITHUB_WORKSPACE/release_files"
+
+          mkdir -p "$STAGE_DIR"
+          cp -v "$OUT_DIR"/*.bin "$STAGE_DIR"/ 2>/dev/null || true
+          cp -v "$OUT_DIR"/*.itb "$STAGE_DIR"/ 2>/dev/null || true
+          cp -v "$OUT_DIR"/*.img "$STAGE_DIR"/ 2>/dev/null || true
+          cp -v "$OUT_DIR"/*.manifest "$STAGE_DIR"/ 2>/dev/null || true
+          cp -v "$OUT_DIR"/sha256sums "$STAGE_DIR"/ 2>/dev/null || true
+          cp -v .config "$STAGE_DIR"/build.config
+
+          ls -lh "$STAGE_DIR"
+          echo "release_tag=zwrt-${{ steps.device.outputs.device_id }}-$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Actions Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zwrt-${{ steps.device.outputs.device_id }}-${{ steps.device.outputs.commit_sha }}
+          path: ${{ github.workspace }}/release_files/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.output.outputs.release_tag }}
+          name: "ZWRT ${{ steps.device.outputs.device_id }} (${{ steps.device.outputs.commit_sha }})"
+          body: |
+            ### ZWRT 自动编译固件
+            - **设备 Profile**: `${{ steps.device.outputs.device_id }}` (`${{ steps.device.outputs.target }}/${{ steps.device.outputs.subtarget }}`)
+            - **源码分支 / Commit**: `${{ inputs.branch }}` (`${{ steps.device.outputs.commit_sha }}`)
+            - **默认后台地址**: `http://${{ inputs.lan_ip }}`
+            - **生成 initramfs**: `${{ inputs.build_initramfs }}`
+            - **额外插件**: `${{ inputs.extra_packages }}`
+
+            > ⚠️ **刷机安全提醒**：刷机前请务必阅读仓库内 `docs/flashing/README.md`，备份原厂校准分区（`wlan` / `usercfg` / `paramtag` 等）。标明「仅内存版」的机型只会生成 `initramfs.itb`，请勿强行写入闪存。
+          files: |
+            ${{ github.workspace }}/release_files/*
