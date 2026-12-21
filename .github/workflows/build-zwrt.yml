@@ -25,18 +25,23 @@ on:
           - "zte_f7005mv3 - 中兴 ZXHN F7005MV3 (移动版 2.5G光猫)"
           - "zte_f7005tv3 - 中兴 ZXHN F7005TV3 (电信版 2.5G光猫)"
           - "zte_f7015mv3 - 中兴 ZXHN F7015MV3 (移动版)"
+          - "zte_f7015tv3 - 中兴 ZXHN F7015TV3 (电信版)"
           - "zte_f7015uv3b - 中兴 ZXHN F7015UV3b (联通版)"
           - "skyworth_sk-d840n - 创维 Skyworth SK-D840N (移动版)"
+          - "skyworth_sk-d841n - 创维 Skyworth SK-D841N (移动带电话口)"
           - "skyworth_sk-d847n - 创维 Skyworth SK-D847N (移动版)"
           - "skyworth_sk-d849n-cu - 创维 Skyworth SK-D849N CU (联通版)"
+          - "star_sg651h - 星网锐捷 STAR SG651H (仅initramfs内存版)"
           # === 3. Wi-Fi 6 / Wi-Fi 7 光猫与 FTTR 主网关 ===
           - "zte_g7615 - 中兴 ZXHN G7615 (ZX279132四核/Wi-Fi 6)"
+          - "zte_g7615a - 中兴 ZXHN G7615A (ZX279132/双光口)"
           - "zte_g7615v2 - 中兴 ZXHN G7615V2 (Wi-Fi 6)"
           - "zte_g7615av5 - 中兴 ZXHN G7615AV5 (FTTR主网关/Wi-Fi 6)"
           - "zte_g7715v5 - 中兴 ZXHN G7715V5 (Wi-Fi 7)"
           - "zte_f7615uv3b - 中兴 ZXHN F7615UV3b (联通FTTR)"
           - "zte_f7615mv3 - 中兴 ZXHN F7615MV3 (移动Wi-Fi 6)"
           - "zte_f7615mv30 - 中兴 ZXHN F7615MV30"
+          - "zte_hx5_fm1pro - 中兴 ZXHN HX5-FM1Pro"
           - "zte_g7611v2 - 中兴 ZXHN G7611V2 (仅initramfs内存版)"
           - "star_sg659hz - 星网锐捷 STAR SG659HZ (仅initramfs内存版)"
           - "zte_g100s-17n3 - 中兴 ZXEN G100S/P-17N3 512M (仅initramfs内存版)"
@@ -76,13 +81,13 @@ on:
         type: boolean
 
       pkg_sqm:
-        description: "插件: NPU Smart SQM 流控 (luci-app-zte-sqm)"
+        description: "插件: NPU Smart SQM 流控 (luci-app-zte-sqm，多数机型已自动装配)"
         required: false
         default: true
         type: boolean
 
       pkg_zmesh:
-        description: "插件: ZMesh / EasyMesh 组网管理 (luci-app-zmesh / luci-app-zte-mesh)"
+        description: "插件: ZMesh 跨平台 Mesh 组网 (luci-app-zmesh)"
         required: false
         default: false
         type: boolean
@@ -100,7 +105,7 @@ on:
         type: boolean
 
       pkg_dae:
-        description: "插件: dae eBPF 高性能透明代理 (自动开启内核 BTF)"
+        description: "插件: dae eBPF 高性能透明代理 (自动开启内核 BTF，依赖 dwarves/pahole)"
         required: false
         default: false
         type: boolean
@@ -178,9 +183,10 @@ jobs:
         run: |
           if [ -d "$GITHUB_WORKSPACE/target/linux/zte" ]; then
             echo "BUILD_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            echo "使用当前仓库内的 ZWRT 源码"
           else
-            echo "未检测到本地 ZWRT 源码，自动克隆 cooip-jm/ZWRT (${{ inputs.branch }})..."
-            git clone --depth=1 -b "${{ inputs.branch }}" https://github.com/cooip-jm/ZWRT.git "$GITHUB_WORKSPACE/zwrt"
+            echo "未检测到本地 ZWRT 源码，自动克隆 fxfall/ZWRT (${{ inputs.branch }})..."
+            git clone --depth=1 -b "${{ inputs.branch }}" https://github.com/fxfall/ZWRT.git "$GITHUB_WORKSPACE/zwrt"
             echo "BUILD_DIR=$GITHUB_WORKSPACE/zwrt" >> "$GITHUB_ENV"
           fi
 
@@ -190,14 +196,14 @@ jobs:
           sudo apt-get install -y \
             ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
             bzip2 ccache clang cmake cpio curl device-tree-compiler dwarves ecj fastjar flex \
-            gawk gettext gcc-multilib g++-multilib genisoimage git gnutls-dev gperf haveged \
-            help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libfuse-dev libglib2.0-dev \
+            gawk gettext gcc-multilib g++-multilib git gnutls-dev gperf haveged \
+            help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev libglib2.0-dev \
             libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
-            libreadline-dev libssl-dev libtool libyaml-dev lld llvm lrzsz msmtp nano \
-            ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply \
-            python3-docutils python3-pyelftools python3-setuptools qemu-utils re2c rsync \
-            scons squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim \
-            wget xmlto xxd zlib1g-dev zstd
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz \
+            mkisofs msmtp nano ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pip python3-ply python3-docutils python3-pyelftools python3-setuptools \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
+            upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
 
       - name: Resolve device profile & target
         id: device
@@ -213,22 +219,23 @@ jobs:
 
           echo "Selected DEVICE_ID: $DEVICE_ID"
 
+          # 官方两大 Target：
+          #   zte / zx279133  → ZX279133 + ZX279132 全部机型
+          #   zx279131 / generic → Ruijie T60G 等
           if [ -d "target/linux/zx279131" ] && grep -rq "define Device/${DEVICE_ID}$" target/linux/zx279131/; then
             TARGET="zx279131"
             SUBTARGET="generic"
           elif grep -rq "define Device/${DEVICE_ID}$" target/linux/zte/; then
             TARGET="zte"
             SUBTARGET="zx279133"
-            for st_dir in target/linux/zte/*/; do
-              st=$(basename "$st_dir")
-              if [ -f "target/linux/zte/image/${st}.mk" ] && grep -q "define Device/${DEVICE_ID}$" "target/linux/zte/image/${st}.mk"; then
-                SUBTARGET="$st"
-                break
-              fi
-            done
           else
             echo "::error::未在 target/linux/ 中找到机型 '${DEVICE_ID}'，请检查 Profile 名称或分支是否正确！"
             exit 1
+          fi
+
+          # SR7420 需要外部 uboot/header，给出明确警告
+          if [ "$DEVICE_ID" = "zte_zxslc-sr7420" ]; then
+            echo "::warning::SR7420 需自行提供 SR7420_UBOOT_BIN 与 SR7420_HEADER_BIN，否则不会生成 sysupgrade.bin。详见 docs/flashing/sr7420.md"
           fi
 
           echo "device_id=${DEVICE_ID}" >> "$GITHUB_OUTPUT"
@@ -244,8 +251,10 @@ jobs:
           path: |
             ${{ env.BUILD_DIR }}/dl
             ${{ env.BUILD_DIR }}/.ccache
-          key: zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-${{ github.run_id }}
+          # 当前 run 写出新 cache；restore 时优先命中同 feeds 哈希的最近一次
+          key: zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-${{ hashFiles('**/feeds.conf.default') }}-${{ github.run_id }}
           restore-keys: |
+            zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-${{ hashFiles('**/feeds.conf.default') }}-
             zwrt-${{ inputs.branch }}-${{ steps.device.outputs.target }}-
             zwrt-${{ inputs.branch }}-
 
@@ -267,7 +276,9 @@ jobs:
         run: |
           LAN_IP=$(echo "${{ inputs.lan_ip }}" | xargs)
           if [ -n "$LAN_IP" ] && [ "$LAN_IP" != "192.168.1.1" ]; then
-            sed -i "s/192.168.1.1/${LAN_IP}/g" package/base-files/files/bin/config_generate
+            if [ -f package/base-files/files/bin/config_generate ]; then
+              sed -i "s/192\.168\.1\.1/${LAN_IP}/g" package/base-files/files/bin/config_generate
+            fi
             echo "Default LAN IP updated to: $LAN_IP"
           fi
 
@@ -310,11 +321,13 @@ jobs:
 
           if [ "${{ inputs.pkg_zmesh }}" = "true" ]; then
             add_pkg "luci-app-zmesh"
-            add_pkg "luci-app-zte-mesh"
+            # 如需完整 zmesh 用户态，可取消下一行注释
+            # add_pkg "zmesh"
           fi
 
           if [ "${{ inputs.pkg_dae }}" = "true" ]; then
             add_pkg "dae"
+            # BTF 依赖宿主机 pahole（dwarves 包）
             echo "CONFIG_KERNEL_DEBUG_INFO_BTF=y" >> .config
           fi
 
@@ -326,8 +339,9 @@ jobs:
 
           make defconfig
 
-          echo "=== 已选中的 LuCI / 核心插件清单 ==="
-          grep -E "^CONFIG_TARGET_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|prplmesh)" .config || true
+          echo "=== 已选中的 Target / LuCI / 核心插件清单 ==="
+          grep -E "^CONFIG_TARGET_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|prplmesh|zmesh)" .config \
+            | grep -v "_INCLUDE_" || true
 
       - name: Download sources
         working-directory: ${{ env.BUILD_DIR }}
@@ -338,6 +352,8 @@ jobs:
         working-directory: ${{ env.BUILD_DIR }}
         run: |
           echo "开始编译 ($(nproc) 线程)..."
+          # SR7420 如需生成 sysupgrade，请在仓库 Secrets 或本 step 环境中提供：
+          # SR7420_UBOOT_BIN / SR7420_HEADER_BIN
           make -j$(nproc) || make -j1 V=s
 
       - name: Collect build outputs
@@ -357,7 +373,14 @@ jobs:
           cp -v "$OUT_DIR"/sha256sums "$STAGE_DIR"/ 2>/dev/null || true
           cp -v .config "$STAGE_DIR"/build.config
 
-          ls -lh "$STAGE_DIR"
+          echo "=== 产物列表 ==="
+          ls -lh "$STAGE_DIR" || true
+
+          # 仅内存版机型提示
+          if [ -z "$(ls -A "$STAGE_DIR"/*.bin 2>/dev/null)" ] && [ -n "$(ls -A "$STAGE_DIR"/*.itb 2>/dev/null)" ]; then
+            echo "::notice::本机型当前仅产出 initramfs.itb（内存版），请勿强行写入闪存。详见 docs/flashing/README.md"
+          fi
+
           echo "release_tag=zwrt-${{ steps.device.outputs.device_id }}-$(date +'%Y%m%d-%H%M')" >> "$GITHUB_OUTPUT"
 
       - name: Upload Actions Artifact
@@ -381,6 +404,8 @@ jobs:
             - **生成 initramfs**: `${{ inputs.build_initramfs }}`
             - **额外插件**: `${{ inputs.extra_packages }}`
 
-            > ⚠️ **刷机安全提醒**：刷机前请务必阅读仓库内 `docs/flashing/README.md`，备份原厂校准分区（`wlan` / `usercfg` / `paramtag` 等）。标明「仅内存版」的机型只会生成 `initramfs.itb`，请勿强行写入闪存。
-          files: |
-            ${{ github.workspace }}/release_files/*
+            > ⚠️ **刷机安全提醒**
+            > - 刷机前请务必阅读仓库内 `docs/flashing/README.md`，备份原厂校准分区（`wlan` / `usercfg` / `paramtag` 等）。
+            > - 标明「仅内存版」的机型只会生成 `initramfs.itb`，请勿强行写入闪存。
+            > - SR7420 需额外提供 uboot/header 二进制才能生成 sysupgrade 包。
+          files: ${{ github.workspace }}/release_files/*
