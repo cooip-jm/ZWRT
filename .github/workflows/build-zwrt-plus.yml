@@ -68,7 +68,7 @@ on:
         type: boolean
 
       all_kmods:
-        description: "编译全部 kmod 内核模块并打包 tar.zst (用于自建匹配 vermagic 的 apk 源)"
+        description: "编译全部 kmod 内核模块并打包 tar.zst (⚠️ 额外吃 20-40GB 磁盘，强烈建议仅单设备时开启)"
         required: false
         default: false
         type: boolean
@@ -212,7 +212,7 @@ on:
         type: boolean
 
       extra_packages:
-        description: "额外软件包 (空格分隔，如 luci-app-ttyd luci-app-lxc luci-theme-aerowrt kmod-tcp-bbr)"
+        description: "额外软件包 (空格或逗号分隔，如 luci-app-ttyd luci-app-lxc luci-theme-aerowrt kmod-tcp-bbr)"
         required: false
         default: "luci-app-ttyd"
         type: string
@@ -262,9 +262,12 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 1
+        continue-on-error: true
 
       - name: Prepare ZWRT metadata
         id: resolve
+        env:
+          EXTRA_RAW: ${{ inputs.extra_devices }}
         run: |
           if [ -d "$GITHUB_WORKSPACE/target/linux/zte" ]; then
             SRC_DIR="$GITHUB_WORKSPACE"
@@ -274,12 +277,12 @@ jobs:
           fi
 
           SHA=$(git -C "$SRC_DIR" rev-parse --short HEAD)
-          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d-%H%M')
+          DATE=$(TZ='Asia/Shanghai' date +'%Y%m%d-%H%M%S')
 
           CHOICE_KEY="${{ inputs.device_profile }}"
           CHOICE_KEY="${CHOICE_KEY%% *}"
 
-          export SRC_DIR CHOICE_KEY EXTRA_RAW="${{ inputs.extra_devices }}"
+          export SRC_DIR CHOICE_KEY
           python3 - <<'PY' > /tmp/matrix_env.txt
           import json, os, re, subprocess, sys
 
@@ -312,7 +315,6 @@ jobs:
               if token:
                   devices.append(token)
 
-          # 去重并保持顺序
           seen = set()
           unique_devices = []
           for d in devices:
@@ -327,13 +329,15 @@ jobs:
           def find_target(dev_id):
               zx31 = os.path.join(src, "target/linux/zx279131")
               zte_dir = os.path.join(src, "target/linux/zte")
+              pattern = f"define Device/{dev_id}([[:space:]]|$)"
               if os.path.isdir(zx31):
-                  r = subprocess.run(["grep", "-rq", f"define Device/{dev_id}$", zx31])
+                  r = subprocess.run(["grep", "-rqE", pattern, zx31])
                   if r.returncode == 0:
                       return "zx279131", "generic"
-              r = subprocess.run(["grep", "-rq", f"define Device/{dev_id}$", zte_dir])
-              if r.returncode == 0:
-                  return "zte", "zx279133"
+              if os.path.isdir(zte_dir):
+                  r = subprocess.run(["grep", "-rqE", pattern, zte_dir])
+                  if r.returncode == 0:
+                      return "zte", "zx279133"
               return None, None
 
           matrix_list = []
@@ -378,16 +382,37 @@ jobs:
         include: ${{ fromJson(needs.prepare.outputs.matrix) }}
 
     env:
-      # 关键：按编译器内容哈希校验，否则每次重建工具链时间戳不同会导致 ccache 失效
       CCACHE_COMPILERCHECK: content
       CCACHE_SLOPPINESS: file_macro,locale,time_macros
       CCACHE_MAXSIZE: 4G
 
     steps:
+      # 注意：不删 /usr/lib/jvm 和 llvm-* —— ecj 需要 JVM，clang 依赖 libllvm-*
       - name: Free disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo apt-get clean
+          echo "=== 释放前 ==="
+          df -h
+
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /opt/hostedtoolcache \
+            /usr/local/share/boost \
+            /usr/share/swift \
+            /opt/microsoft \
+            /usr/local/lib/node_modules \
+            /usr/share/miniconda \
+            /opt/google/chrome \
+            /usr/local/share/chromium \
+            /usr/local/share/powershell \
+            2>/dev/null || true
+
+          sudo apt-get -qq clean
+          sudo apt-get -qq autoremove -y 2>/dev/null || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+
+          echo "=== 释放后 ==="
           df -h
 
       - name: Checkout repository
@@ -395,6 +420,7 @@ jobs:
         with:
           ref: ${{ inputs.branch }}
           fetch-depth: 1
+        continue-on-error: true
 
       - name: Prepare ZWRT source directory
         run: |
@@ -420,14 +446,21 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo time uglifyjs \
             upx-ucl unzip vim wget xmlto xsltproc xxd zlib1g-dev zstd
 
-      # 必须在源码就绪之后再恢复缓存
-      - name: Restore dl and ccache
+      - name: Restore dl cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/dl
+          key: zwrt-dl-${{ inputs.branch }}-${{ matrix.target }}-${{ matrix.device }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-dl-${{ inputs.branch }}-${{ matrix.target }}-${{ matrix.device }}-
+            zwrt-dl-${{ inputs.branch }}-${{ matrix.target }}-
+            zwrt-dl-${{ inputs.branch }}-
+
+      - name: Restore ccache
         if: ${{ inputs.enable_ccache }}
         uses: actions/cache@v4
         with:
-          path: |
-            ${{ env.BUILD_DIR }}/dl
-            ${{ env.BUILD_DIR }}/.ccache
+          path: ${{ env.BUILD_DIR }}/.ccache
           key: zwrt-ccache-${{ inputs.branch }}-${{ matrix.target }}-${{ matrix.device }}-${{ github.run_id }}
           restore-keys: |
             zwrt-ccache-${{ inputs.branch }}-${{ matrix.target }}-${{ matrix.device }}-
@@ -449,7 +482,9 @@ jobs:
             IFS=';' read -ra FEEDS <<< "${{ inputs.custom_feeds }}"
             for feed in "${FEEDS[@]}"; do
               feed_trimmed=$(echo "$feed" | xargs)
-              [ -n "$feed_trimmed" ] && echo "$feed_trimmed" >> feeds.conf.default
+              if [ -n "$feed_trimmed" ]; then
+                echo "$feed_trimmed" >> feeds.conf.default
+              fi
             done
           fi
 
@@ -459,8 +494,8 @@ jobs:
           if [ "${{ inputs.pkg_mosdns }}" = "true" ]; then
             rm -rf feeds/packages/net/mosdns feeds/luci/applications/luci-app-mosdns package/luci-app-mosdns
             git clone --depth=1 -b v5 https://github.com/sbwml/luci-app-mosdns.git package/luci-app-mosdns
-            [ -d "package/luci-app-mosdns/v2ray-geodata" ] && rm -rf feeds/packages/net/v2ray-geodata
-            [ -d "package/luci-app-mosdns/v2dat" ] && rm -rf feeds/packages/net/v2dat
+            if [ -d "package/luci-app-mosdns/v2ray-geodata" ]; then rm -rf feeds/packages/net/v2ray-geodata; fi
+            if [ -d "package/luci-app-mosdns/v2dat" ]; then rm -rf feeds/packages/net/v2dat; fi
           fi
 
           # 2. sbwml WebDAV
@@ -485,9 +520,15 @@ jobs:
 
           # 5. 从 sbwml/openwrt_pkgs 精准提取 Socat / KMS(vlmcsd) / eqos
           NEED_SBWML_PKGS=false
-          [[ "${{ inputs.pkg_port_forward }}" == socat* || "${{ inputs.pkg_port_forward }}" == both* ]] && NEED_SBWML_PKGS=true
-          [[ "${{ inputs.pkg_upnp_kms }}" == kms* || "${{ inputs.pkg_upnp_kms }}" == both* ]] && NEED_SBWML_PKGS=true
-          [[ "${{ inputs.pkg_qos }}" == eqos* || "${{ inputs.pkg_qos }}" == both* ]] && NEED_SBWML_PKGS=true
+          if [[ "${{ inputs.pkg_port_forward }}" == socat* || "${{ inputs.pkg_port_forward }}" == both* ]]; then
+            NEED_SBWML_PKGS=true
+          fi
+          if [[ "${{ inputs.pkg_upnp_kms }}" == kms* || "${{ inputs.pkg_upnp_kms }}" == both* ]]; then
+            NEED_SBWML_PKGS=true
+          fi
+          if [[ "${{ inputs.pkg_qos }}" == eqos* || "${{ inputs.pkg_qos }}" == both* ]]; then
+            NEED_SBWML_PKGS=true
+          fi
 
           if [ "$NEED_SBWML_PKGS" = "true" ]; then
             git clone --depth=1 https://github.com/sbwml/openwrt_pkgs.git /tmp/sbwml_pkgs
@@ -545,23 +586,26 @@ jobs:
           CONFIG_LUCI_LANG_zh_Hans=y
           EOF
 
-          # 关键修正：CCACHE 依赖 CONFIG_DEVEL=y，否则 defconfig 会自动清除
           if [ "${{ inputs.enable_ccache }}" = "true" ]; then
             printf 'CONFIG_DEVEL=y\nCONFIG_CCACHE=y\n' >> .config
           fi
 
-          [ "${{ inputs.build_initramfs }}" = "true" ] && echo "CONFIG_TARGET_ROOTFS_INITRAMFS=y" >> .config
-          [ "${{ inputs.all_kmods }}" = "true" ]       && echo "CONFIG_ALL_KMODS=y" >> .config
+          if [ "${{ inputs.build_initramfs }}" = "true" ]; then
+            echo "CONFIG_TARGET_ROOTFS_INITRAMFS=y" >> .config
+          fi
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            echo "CONFIG_ALL_KMODS=y" >> .config
+          fi
 
           add_pkg() {
             echo "CONFIG_PACKAGE_$1=y" >> .config
           }
 
-          [ "${{ inputs.pkg_iptv }}" = "true" ]     && add_pkg "luci-app-zte-iptv"
-          [ "${{ inputs.pkg_nikki }}" = "true" ]    && add_pkg "luci-app-nikki"
-          [ "${{ inputs.pkg_mosdns }}" = "true" ]   && add_pkg "luci-app-mosdns"
-          [ "${{ inputs.pkg_webdav }}" = "true" ]   && add_pkg "luci-app-webdav"
-          [ "${{ inputs.pkg_fwupdate }}" = "true" ] && add_pkg "luci-app-fwupdate"
+          if [ "${{ inputs.pkg_iptv }}" = "true" ];     then add_pkg "luci-app-zte-iptv"; fi
+          if [ "${{ inputs.pkg_nikki }}" = "true" ];    then add_pkg "luci-app-nikki"; fi
+          if [ "${{ inputs.pkg_mosdns }}" = "true" ];   then add_pkg "luci-app-mosdns"; fi
+          if [ "${{ inputs.pkg_webdav }}" = "true" ];   then add_pkg "luci-app-webdav"; fi
+          if [ "${{ inputs.pkg_fwupdate }}" = "true" ]; then add_pkg "luci-app-fwupdate"; fi
 
           case "${{ inputs.pkg_upnp_kms }}" in
             upnp*) add_pkg "luci-app-upnp" ;;
@@ -640,8 +684,10 @@ jobs:
           esac
 
           if [ -n "${{ inputs.extra_packages }}" ]; then
-            for pkg in ${{ inputs.extra_packages }}; do
-              add_pkg "$pkg"
+            for pkg in $(echo "${{ inputs.extra_packages }}" | tr ',' ' '); do
+              if [ -n "$pkg" ]; then
+                add_pkg "$pkg"
+              fi
             done
           fi
 
@@ -654,21 +700,26 @@ jobs:
       - name: Download sources
         working-directory: ${{ env.BUILD_DIR }}
         run: |
+          # 先清旧残包，并发下载后如发现新残包再清并单线程补下
+          find dl -size -1024c -exec rm -f {} \; 2>/dev/null || true
           make download -j$(nproc) || make download -j1 V=s
-          # 清理下载失败留下的空文件/错误 HTML 页，避免污染 dl 缓存
-          find dl -size -1024c -exec rm -f {} \;
+          if [ -n "$(find dl -size -1024c 2>/dev/null)" ]; then
+            find dl -size -1024c -exec rm -f {} \; || true
+            make download -j1 V=s
+          fi
 
       - name: Compile firmware
         working-directory: ${{ env.BUILD_DIR }}
         run: |
           if [ "${{ inputs.enable_ccache }}" = "true" ]; then
-            CCACHE_DIR="$PWD/.ccache" ccache -z || true
+            export CCACHE_DIR="$PWD/.ccache"
+            ccache -z || true
           fi
           echo "开始编译 ${{ matrix.device }} ($(nproc) 线程)..."
           make -j$(nproc) || make -j1 V=s
           if [ "${{ inputs.enable_ccache }}" = "true" ]; then
             echo "===== ccache 命中率统计 ====="
-            CCACHE_DIR="$PWD/.ccache" ccache -s || true
+            ccache -s || true
           fi
 
       - name: Collect build outputs
@@ -682,7 +733,9 @@ jobs:
           cp -v "$OUT_DIR"/*.itb "$STAGE_DIR"/ 2>/dev/null || true
           cp -v "$OUT_DIR"/*.img "$STAGE_DIR"/ 2>/dev/null || true
           cp -v "$OUT_DIR"/*.manifest "$STAGE_DIR"/ 2>/dev/null || true
-          [ -f "$OUT_DIR/sha256sums" ] && cp -v "$OUT_DIR/sha256sums" "$STAGE_DIR/${{ matrix.device }}.sha256sums"
+          if [ -f "$OUT_DIR/sha256sums" ]; then
+            cp -v "$OUT_DIR/sha256sums" "$STAGE_DIR/${{ matrix.device }}.sha256sums"
+          fi
           cp -v .config "$STAGE_DIR/${{ matrix.device }}.config"
 
           if [ "${{ inputs.all_kmods }}" = "true" ] && [ -d "$OUT_DIR/packages" ]; then
@@ -692,7 +745,9 @@ jobs:
           echo "=== [${{ matrix.device }}] 产物列表 ==="
           ls -lh "$STAGE_DIR" || true
 
-          if [ -z "$(ls -A "$STAGE_DIR"/*.bin 2>/dev/null)" ] && [ -n "$(ls -A "$STAGE_DIR"/*.itb 2>/dev/null)" ]; then
+          if [ -z "$(ls -A "$STAGE_DIR" 2>/dev/null | grep -E '\.(bin|itb|img)$' || true)" ]; then
+            echo "::warning::[${{ matrix.device }}] 未产出任何固件文件，请检查上面的编译日志。"
+          elif ! ls "$STAGE_DIR"/*.bin >/dev/null 2>&1; then
             echo "::notice::[${{ matrix.device }}] 当前仅产出 initramfs.itb（内存版），请勿强行写入闪存。详见 docs/flashing/README.md"
           fi
 
@@ -708,7 +763,7 @@ jobs:
   # ==========================================================
   publish:
     needs: [prepare, build]
-    if: ${{ inputs.publish_release }}
+    if: ${{ !cancelled() && inputs.publish_release && needs.prepare.result == 'success' }}
     runs-on: ubuntu-24.04
 
     steps:
@@ -717,14 +772,30 @@ jobs:
         with:
           pattern: fw-*
           path: artifacts
+        continue-on-error: true
 
       - name: Stage release files
         run: |
           mkdir -p release_all
-          find artifacts -type f -exec cp -vf {} release_all/ \;
-          ls -lh release_all/
+          if [ -d artifacts ]; then
+            find artifacts -type f -exec cp -vf {} release_all/ \;
+          fi
+          ls -lh release_all/ || true
+          echo "release_all 文件数: $(find release_all -type f 2>/dev/null | wc -l)"
+
+      - name: Check release files exist
+        id: check_files
+        run: |
+          COUNT=$(find release_all -type f 2>/dev/null | wc -l)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::没有任何产物可发布，跳过 GitHub Release。请检查 build 日志。"
+            echo "has_files=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_files=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Publish GitHub Release
+        if: steps.check_files.outputs.has_files == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.prepare.outputs.release_tag }}
@@ -744,4 +815,5 @@ jobs:
             > - 刷机前请阅读 `docs/flashing/README.md`，备份原厂校准分区（`wlan` / `usercfg` / `paramtag` 等）。
             > - 标明「仅内存版」的机型只会生成 `initramfs.itb`，请勿强行写入闪存。
             > - 若开启了 `luci-app-fwupdate`，刷机后在路由器界面把更新源仓库改成你自己的 `<用户名>/<仓库名>` 即可一键 OTA 检测升级。
+            > - 多设备并行构建时，若个别设备失败，本 Release 仅包含成功设备的产物，请查看 Actions 日志定位失败原因。
           files: release_all/*
