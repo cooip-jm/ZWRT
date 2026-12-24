@@ -214,7 +214,7 @@ on:
       extra_packages:
         description: "额外软件包 (空格或逗号分隔，如 luci-app-ttyd luci-app-lxc luci-theme-aerowrt kmod-tcp-bbr)"
         required: false
-        default: "luci-app-ttyd"
+        default: "luci-app-ttyd luci-app-zte-oc kmod-tcp-bbr"
         type: string
 
       custom_feeds:
