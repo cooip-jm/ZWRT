@@ -512,6 +512,21 @@ jobs:
           add_pkg "luci-app-ttyd"
           add_pkg "kmod-tcp-bbr"
           add_pkg "luci-app-zte-oc"
+          add_pkg "iperf3"
+          add_pkg "tcpdump"
+          add_pkg "htop"
+          add_pkg "ethtool"
+          add_pkg "curl"
+          add_pkg "nano"
+          add_pkg "ip-full"
+          add_pkg "mtr"
+          add_pkg "bind-dig"
+          add_pkg "tmux"
+          add_pkg "rsync"
+          add_pkg "jq"
+          add_pkg "bash"
+          add_pkg "iftop"
+          add_pkg "lsof"
 
           # ========== LXC 完整依赖链 ==========
           cat >> .config <<'LXC_OPTS'
