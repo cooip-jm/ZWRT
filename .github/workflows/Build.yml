@@ -513,8 +513,7 @@ jobs:
           add_pkg "kmod-tcp-bbr"
           add_pkg "luci-app-zte-oc"
 
-          # ========== LXC 完整依赖链（修复 defconfig 静默去掉 luci-app-lxc）==========
-          # 先开内核/网络选项，再装软件包，避免依赖不满足被清掉
+          # ========== LXC 完整依赖链 ==========
           cat >> .config <<'LXC_OPTS'
           CONFIG_LXC_KERNEL_OPTIONS=y
           CONFIG_LXC_NETWORKING=y
@@ -522,8 +521,9 @@ jobs:
           # CONFIG_LXC_BUSYBOX_OPTIONS is not set
           LXC_OPTS
 
-          # 创建/解压相关前置依赖（25.12 上 lxc-create 常因缺 xz 而不可选）
+          # 解压依赖：xz + 母包 xz-utils（25.12 上 lxc-create 常依赖 xz-utils）
           add_pkg "xz"
+          add_pkg "xz-utils"
           add_pkg "tar"
           add_pkg "getopt"
           add_pkg "flock"
@@ -555,7 +555,7 @@ jobs:
           add_pkg "rpcd-mod-lxc"
           add_pkg "luci-app-lxc"
 
-          # 网络辅助（LXC_NETWORKING 会拉一部分，这里再显式保证）
+          # 网络辅助
           add_pkg "kmod-veth"
           add_pkg "kmod-macvlan"
           add_pkg "kmod-ikconfig"
@@ -590,14 +590,14 @@ jobs:
             done
           fi
 
-          # 第一次 defconfig：解析依赖与内核选项
           make defconfig
 
-          # 二次强制写回 LXC（防止被 defconfig 清掉）
+          # 二次强制写回 LXC / xz-utils（防止 defconfig 清掉）
           cat >> .config <<'LXC_FORCE'
           CONFIG_LXC_KERNEL_OPTIONS=y
           CONFIG_LXC_NETWORKING=y
           CONFIG_PACKAGE_xz=y
+          CONFIG_PACKAGE_xz-utils=y
           CONFIG_PACKAGE_tar=y
           CONFIG_PACKAGE_getopt=y
           CONFIG_PACKAGE_liblxc=y
@@ -621,24 +621,28 @@ jobs:
           sed -i -E 's/^(CONFIG_(SOUND|SND|SND_COMPRESS_OFFLOAD|PACKAGE_kmod-sound-[^=]*))=[ym]/# \1 is not set/' .config
           make defconfig
 
-          # 最终确认 LXC 是否仍在
-          echo "=== LXC 相关配置确认 ==="
-          grep -E '^CONFIG_(LXC_|PACKAGE_lxc|PACKAGE_liblxc|PACKAGE_luci-app-lxc|PACKAGE_rpcd-mod-lxc|PACKAGE_xz|PACKAGE_tar|PACKAGE_getopt|PACKAGE_kmod-veth)' .config || true
+          echo "=== LXC / xz 相关配置确认 ==="
+          grep -E '^CONFIG_(LXC_[^=]+|PACKAGE_(xz|xz-utils|tar|getopt|liblxc|lxc|lxc-[^=]+|luci-app-lxc|rpcd-mod-lxc|kmod-veth))=' .config || true
 
           if ! grep -q '^CONFIG_PACKAGE_luci-app-lxc=y' .config; then
-            echo "::warning::luci-app-lxc 在 defconfig 后仍未启用，尝试最后一次强制写入..."
+            echo "::warning::luci-app-lxc 在 defconfig 后仍未启用，最后一次强制写入..."
+            echo 'CONFIG_PACKAGE_xz=y' >> .config
+            echo 'CONFIG_PACKAGE_xz-utils=y' >> .config
+            echo 'CONFIG_PACKAGE_tar=y' >> .config
+            echo 'CONFIG_PACKAGE_getopt=y' >> .config
             echo 'CONFIG_PACKAGE_luci-app-lxc=y' >> .config
             echo 'CONFIG_PACKAGE_lxc-create=y' >> .config
             echo 'CONFIG_PACKAGE_liblxc=y' >> .config
             echo 'CONFIG_PACKAGE_lxc=y' >> .config
             echo 'CONFIG_LXC_KERNEL_OPTIONS=y' >> .config
             make defconfig
-            grep -E '^CONFIG_PACKAGE_luci-app-lxc=' .config || echo "::error::luci-app-lxc 最终仍未选中，请检查 feeds/lxc 是否可用"
+            grep -E '^CONFIG_PACKAGE_luci-app-lxc=' .config || echo "::error::luci-app-lxc 最终仍未选中"
           fi
 
+          # 汇总打印：LXC_* 用 .*；包名前缀后补 .*
           echo "=== [${{ matrix.device }}] Target / 插件清单 ==="
-          grep -E "^CONFIG_TARGET_.*=y|^CONFIG_(DEVEL|CCACHE|ALL_KMODS|LXC_)=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|zmesh|nikki|mosdns|ddns-go|vlmcsd|ksmbd|webdav|natmap|socat|nlbwmon|block-mount|kmod-tcp-bbr|lxc|liblxc|rpcd-mod-lxc|xz|tar)" .config \
-            | grep -v "_INCLUDE_" || true
+          grep -E '^CONFIG_TARGET_.*=y|^CONFIG_(DEVEL|CCACHE|ALL_KMODS)=y|^CONFIG_LXC_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|zmesh|nikki|mosdns|ddns-go|vlmcsd|ksmbd|webdav|natmap|socat|nlbwmon|block-mount|kmod-tcp-bbr|lxc|liblxc|rpcd-mod-lxc|xz|xz-utils|tar|getopt).*' .config \
+            | grep -v '_INCLUDE_' || true
 
       - name: Download sources
         working-directory: ${{ env.BUILD_DIR }}
@@ -711,10 +715,25 @@ jobs:
           OUT_DIR="bin/targets/${{ matrix.target }}/${{ matrix.subtarget }}"
           STAGE_DIR="$GITHUB_WORKSPACE/release_files"
           mkdir -p "$STAGE_DIR"
+
           cp -v "$OUT_DIR"/*.bin "$STAGE_DIR"/ 2>/dev/null || true
           cp -v "$OUT_DIR"/*.itb "$STAGE_DIR"/ 2>/dev/null || true
           cp -v "$OUT_DIR"/*.img "$STAGE_DIR"/ 2>/dev/null || true
-          cp -v "$OUT_DIR"/*.manifest "$STAGE_DIR"/ 2>/dev/null || true
+
+          # manifest：统一命名为 ${device}.manifest，避免检查永远 miss
+          if ls "$OUT_DIR"/*.manifest >/dev/null 2>&1; then
+            # 取第一个（通常只有一个）并规范命名
+            first_manifest=$(ls "$OUT_DIR"/*.manifest | head -1)
+            cp -v "$first_manifest" "$STAGE_DIR/${{ matrix.device }}.manifest"
+            # 其余仍原名备份一份（如有）
+            for m in "$OUT_DIR"/*.manifest; do
+              base=$(basename "$m")
+              if [ "$base" != "${{ matrix.device }}.manifest" ]; then
+                cp -v "$m" "$STAGE_DIR/$base" 2>/dev/null || true
+              fi
+            done
+          fi
+
           if [ -f "$OUT_DIR/sha256sums" ]; then
             cp -v "$OUT_DIR/sha256sums" "$STAGE_DIR/${{ matrix.device }}.sha256sums"
           fi
@@ -727,13 +746,25 @@ jobs:
           echo "=== [${{ matrix.device }}] 产物列表 ==="
           ls -lh "$STAGE_DIR" || true
 
-          # 产物里检查是否编进了 luci-app-lxc
-          if [ -f "$STAGE_DIR/${{ matrix.device }}.manifest" ]; then
-            if grep -q 'luci-app-lxc' "$STAGE_DIR/${{ matrix.device }}.manifest"; then
-              echo "::notice::manifest 中已包含 luci-app-lxc"
-            else
-              echo "::warning::manifest 中未找到 luci-app-lxc，请检查 Generate .config 步骤日志"
+          # 在 OUT_DIR 与 STAGE_DIR 两侧检查 luci-app-lxc（修：不再只查不存在的路径）
+          LXC_HIT=0
+          if grep -qhs 'luci-app-lxc' "$OUT_DIR"/*.manifest 2>/dev/null; then
+            LXC_HIT=1
+          fi
+          if [ -f "$STAGE_DIR/${{ matrix.device }}.manifest" ] && grep -qh 'luci-app-lxc' "$STAGE_DIR/${{ matrix.device }}.manifest"; then
+            LXC_HIT=1
+          fi
+          # 部分构建把包列表写在 packages 目录索引或 .config 导出里
+          if [ "$LXC_HIT" -eq 0 ] && [ -f "$STAGE_DIR/${{ matrix.device }}.config" ]; then
+            if grep -q '^CONFIG_PACKAGE_luci-app-lxc=y' "$STAGE_DIR/${{ matrix.device }}.config"; then
+              echo "::notice::.config 中已启用 luci-app-lxc（manifest 可能未单独列出包名格式）"
+              LXC_HIT=1
             fi
+          fi
+          if [ "$LXC_HIT" -eq 1 ]; then
+            echo "::notice::已确认固件侧包含/启用 luci-app-lxc"
+          else
+            echo "::warning::未在 manifest/.config 中确认到 luci-app-lxc，请对照 Generate .config 日志"
           fi
 
           if [ -z "$(ls -A "$STAGE_DIR" 2>/dev/null | grep -E '\.(bin|itb|img)$' || true)" ]; then
@@ -801,7 +832,7 @@ jobs:
             - 共享存储: `luci-app-ksmbd` + USB + `luci-app-diskman`
             - 端口/服务: `luci-app-socat` `luci-app-natmap` `luci-app-upnp` `luci-app-vlmcsd`
             - OTA / 终端 / OC: `luci-app-fwupdate` `luci-app-ttyd` `kmod-tcp-bbr` `luci-app-zte-oc`
-            - **LXC 完整栈**: `luci-app-lxc` + `lxc`/`liblxc`/`lxc-create` 等 + `CONFIG_LXC_KERNEL_OPTIONS` + `kmod-veth`
+            - **LXC**: `luci-app-lxc` + `lxc`/`liblxc`/`lxc-create` + `xz`/`xz-utils` + `CONFIG_LXC_KERNEL_OPTIONS` + `kmod-veth`
 
             #### 可选
             - Nikki: `${{ inputs.pkg_nikki }}` | dae: `${{ inputs.pkg_dae }}`
