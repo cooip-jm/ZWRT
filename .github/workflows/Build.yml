@@ -68,7 +68,7 @@ on:
         type: boolean
 
       all_kmods:
-        description: "编译全部 kmod 内核模块并打包 tar.zst (⚠️ 额外吃 20-40GB 磁盘，强烈建议仅单设备时开启)"
+        description: "编译全部 kmod 内核模块并打包 tar.zst (⚠️ 额外吃 20-40GB 磁盘，强烈建议仅单设备时开启；已自动拉黑易炸的厂商 WWAN 驱动)"
         required: false
         default: false
         type: boolean
@@ -536,14 +536,12 @@ jobs:
           # CONFIG_LXC_BUSYBOX_OPTIONS is not set
           LXC_OPTS
 
-          # 解压依赖：xz + 母包 xz-utils（25.12 上 lxc-create 常依赖 xz-utils）
           add_pkg "xz"
           add_pkg "xz-utils"
           add_pkg "tar"
           add_pkg "getopt"
           add_pkg "flock"
 
-          # LXC 核心与常用工具
           add_pkg "liblxc"
           add_pkg "lxc"
           add_pkg "lxc-common"
@@ -570,7 +568,6 @@ jobs:
           add_pkg "rpcd-mod-lxc"
           add_pkg "luci-app-lxc"
 
-          # 网络辅助
           add_pkg "kmod-veth"
           add_pkg "kmod-macvlan"
           add_pkg "kmod-ikconfig"
@@ -654,9 +651,44 @@ jobs:
             grep -E '^CONFIG_PACKAGE_luci-app-lxc=' .config || echo "::error::luci-app-lxc 最终仍未选中"
           fi
 
-          # 汇总打印：LXC_* 用 .*；包名前缀后补 .*
+          # ========== ALL_KMODS：拉黑易炸 / 光猫无用的 out-of-tree kmod ==========
+          # 典型问题：fibocom-qmi-wwan 在 kernel >=6.15 仍调用已删除的 hrtimer_init()
+          if [ "${{ inputs.all_kmods }}" = "true" ]; then
+            echo "=== 关闭 ALL_KMODS 下易失败或无关的包 ==="
+            BLACKLIST_PKGS="
+              kmod-usb-net-qmi-wwan-fibocom
+              kmod-fibocom-qmi-wwan
+              fibocom-qmi-wwan
+              kmod-qmi_wwan_f
+              kmod-usb-net-qmi-wwan-quectel
+              quectel-qmi-wwan
+              kmod-qmi_wwan_q
+              kmod-usb-net-qmi-wwan-meig
+              kmod-gobinet
+              kmod-dahdi
+              kmod-dahdi-dummy
+              kmod-dahdi-hfcs
+              kmod-dahdi-oslec
+              kmod-rtl8812au-ct
+              kmod-rtl88x2bu
+              kmod-rtl8821cu
+              kmod-rtl8188eu
+              kmod-rtl8192eu
+              kmod-rtl8723bu
+            "
+            for pkg in $BLACKLIST_PKGS; do
+              sed -i "s/^CONFIG_PACKAGE_${pkg}=[ym]/# CONFIG_PACKAGE_${pkg} is not set/" .config 2>/dev/null || true
+              if ! grep -qE "^#? ?CONFIG_PACKAGE_${pkg}(=| is not set)" .config 2>/dev/null; then
+                echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
+              fi
+            done
+            make defconfig
+            echo "=== 黑名单确认（应为 is not set 或不存在）==="
+            grep -E 'CONFIG_PACKAGE_(kmod-usb-net-qmi-wwan-fibocom|kmod-qmi_wwan_f|kmod-usb-net-qmi-wwan-quectel|kmod-qmi_wwan_q|kmod-dahdi|fibocom-qmi-wwan)=' .config || true
+          fi
+
           echo "=== [${{ matrix.device }}] Target / 插件清单 ==="
-          grep -E '^CONFIG_TARGET_.*=y|^CONFIG_(DEVEL|CCACHE|ALL_KMODS)=y|^CONFIG_LXC_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|zmesh|nikki|mosdns|ddns-go|vlmcsd|ksmbd|webdav|natmap|socat|nlbwmon|block-mount|kmod-tcp-bbr|lxc|liblxc|rpcd-mod-lxc|xz|xz-utils|tar|getopt).*' .config \
+          grep -E '^CONFIG_TARGET_.*=y|^CONFIG_(DEVEL|CCACHE|ALL_KMODS)=y|^CONFIG_LXC_.*=y|^CONFIG_PACKAGE_(luci-app-|dae|mcfast|zmesh|nikki|mosdns|ddns-go|vlmcsd|ksmbd|webdav|natmap|socat|nlbwmon|block-mount|kmod-tcp-bbr|lxc|liblxc|rpcd-mod-lxc|xz|xz-utils|tar|getopt|iperf3|tcpdump|htop|ethtool|curl|nano|ip-full|mtr|bind-dig|tmux|rsync|jq|bash|iftop|lsof).*' .config \
             | grep -v '_INCLUDE_' || true
 
       - name: Download sources
@@ -735,12 +767,9 @@ jobs:
           cp -v "$OUT_DIR"/*.itb "$STAGE_DIR"/ 2>/dev/null || true
           cp -v "$OUT_DIR"/*.img "$STAGE_DIR"/ 2>/dev/null || true
 
-          # manifest：统一命名为 ${device}.manifest，避免检查永远 miss
           if ls "$OUT_DIR"/*.manifest >/dev/null 2>&1; then
-            # 取第一个（通常只有一个）并规范命名
             first_manifest=$(ls "$OUT_DIR"/*.manifest | head -1)
             cp -v "$first_manifest" "$STAGE_DIR/${{ matrix.device }}.manifest"
-            # 其余仍原名备份一份（如有）
             for m in "$OUT_DIR"/*.manifest; do
               base=$(basename "$m")
               if [ "$base" != "${{ matrix.device }}.manifest" ]; then
@@ -761,7 +790,6 @@ jobs:
           echo "=== [${{ matrix.device }}] 产物列表 ==="
           ls -lh "$STAGE_DIR" || true
 
-          # 在 OUT_DIR 与 STAGE_DIR 两侧检查 luci-app-lxc（修：不再只查不存在的路径）
           LXC_HIT=0
           if grep -qhs 'luci-app-lxc' "$OUT_DIR"/*.manifest 2>/dev/null; then
             LXC_HIT=1
@@ -769,10 +797,9 @@ jobs:
           if [ -f "$STAGE_DIR/${{ matrix.device }}.manifest" ] && grep -qh 'luci-app-lxc' "$STAGE_DIR/${{ matrix.device }}.manifest"; then
             LXC_HIT=1
           fi
-          # 部分构建把包列表写在 packages 目录索引或 .config 导出里
           if [ "$LXC_HIT" -eq 0 ] && [ -f "$STAGE_DIR/${{ matrix.device }}.config" ]; then
             if grep -q '^CONFIG_PACKAGE_luci-app-lxc=y' "$STAGE_DIR/${{ matrix.device }}.config"; then
-              echo "::notice::.config 中已启用 luci-app-lxc（manifest 可能未单独列出包名格式）"
+              echo "::notice::.config 中已启用 luci-app-lxc"
               LXC_HIT=1
             fi
           fi
@@ -848,6 +875,7 @@ jobs:
             - 端口/服务: `luci-app-socat` `luci-app-natmap` `luci-app-upnp` `luci-app-vlmcsd`
             - OTA / 终端 / OC: `luci-app-fwupdate` `luci-app-ttyd` `kmod-tcp-bbr` `luci-app-zte-oc`
             - **LXC**: `luci-app-lxc` + `lxc`/`liblxc`/`lxc-create` + `xz`/`xz-utils` + `CONFIG_LXC_KERNEL_OPTIONS` + `kmod-veth`
+            - 基础工具: `iperf3` `tcpdump` `htop` `ethtool` `curl` `nano` `ip-full` `mtr` `bind-dig` `tmux` `rsync` `jq` `bash` `iftop` `lsof`
 
             #### 可选
             - Nikki: `${{ inputs.pkg_nikki }}` | dae: `${{ inputs.pkg_dae }}`
@@ -856,4 +884,5 @@ jobs:
             - 额外包: `${{ inputs.extra_packages }}`
 
             > 刷机请先读 `docs/flashing/README.md`。仅内存版请勿强写闪存。
+            > 开启 all_kmods 时已自动跳过 Fibocom/Quectel 等易炸的厂商 QMI 驱动与部分旧 USB WiFi/DAHDI 模块。
           files: release_all/*
