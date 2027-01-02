@@ -669,6 +669,7 @@ jobs:
               kmod-dahdi-dummy
               kmod-dahdi-hfcs
               kmod-dahdi-oslec
+              kmod-jool
               kmod-rtl8812au-ct
               kmod-rtl88x2bu
               kmod-rtl8821cu
@@ -684,7 +685,7 @@ jobs:
             done
             make defconfig
             echo "=== 黑名单确认（应为 is not set 或不存在）==="
-            grep -E 'CONFIG_PACKAGE_(kmod-usb-net-qmi-wwan-fibocom|kmod-qmi_wwan_f|kmod-usb-net-qmi-wwan-quectel|kmod-qmi_wwan_q|kmod-dahdi|fibocom-qmi-wwan)=' .config || true
+            grep -E 'CONFIG_PACKAGE_(kmod-usb-net-qmi-wwan-fibocom|kmod-qmi_wwan_f|kmod-usb-net-qmi-wwan-quectel|kmod-qmi_wwan_q|kmod-dahdi|kmod-jool|fibocom-qmi-wwan)=' .config || true
           fi
 
           echo "=== [${{ matrix.device }}] Target / 插件清单 ==="
